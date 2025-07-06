@@ -7,12 +7,13 @@ The YAGWIP batch processing feature allows you to execute the same YAGWIP comman
 ## Features
 
 - **Multiple Input Sources**: Load PDBs from file lists or directories
-- **Isolated Processing**: Each PDB gets its own working directory
-- **Comprehensive Logging**: Individual logs for each job
+- **Isolated Processing**: Each PDB gets its own working directory in the same location as the source PDB
+- **Comprehensive Logging**: Individual logs for each job (no redundant console output)
 - **Resume Capability**: Continue from where you left off
 - **Progress Tracking**: Real-time status updates
 - **Error Handling**: Graceful failure handling with detailed error messages
 - **Results Management**: Organized output and results storage
+- **Ligand Builder Support**: Automatic ligand processing with `--ligand_builder` flag
 
 ## Command Line Usage
 
@@ -31,6 +32,9 @@ yagwip -b batch_script.txt -p pdb_list.txt -r
 # Enable debug mode
 yagwip -b batch_script.txt -p pdb_list.txt --debug
 
+# Use ligand builder for all PDBs
+yagwip -b batch_script.txt -p pdb_list.txt --ligand_builder
+
 # Specify custom GROMACS path
 yagwip -b batch_script.txt -p pdb_list.txt --gmx-path /usr/local/gromacs/bin/gmx
 ```
@@ -41,6 +45,7 @@ yagwip -b batch_script.txt -p pdb_list.txt --gmx-path /usr/local/gromacs/bin/gmx
 - `-p, --pdb-list`: File containing list of PDB paths
 - `-d, --pdb-dir`: Directory containing PDB files
 - `-r, --resume`: Resume previous batch run
+- `--ligand_builder`: Use ligand builder for batch processing
 - `--gmx-path`: Custom GROMACS executable path
 - `--debug`: Enable debug mode
 
@@ -68,7 +73,7 @@ Create a text file with YAGWIP commands:
 # Example batch_script.txt
 # This script will be executed for each PDB file
 
-# Load the PDB file
+# Load the PDB file (automatically uses the correct PDB filename)
 loadpdb
 
 # Run GROMACS workflow
@@ -86,20 +91,27 @@ production
 slurm md gpu
 ```
 
+**Important**: The `loadpdb` command in your script will be automatically modified by the batch processor to use the specific PDB filename for each job. If you use `--ligand_builder`, the flag will be automatically added.
+
 ## Directory Structure
 
 After batch processing, you'll have:
 
 ```
+# For each PDB file, a working directory is created in the same location as the source PDB
+/home/user/proteins/protein1_yagwip_20250101_120000/
+├── protein1.pdb
+├── protein1.gro
+├── topol.top
+└── ... (other output files)
+
+/home/user/ligands/ligand1_yagwip_20250101_120001/
+├── ligand1.pdb
+├── ligand1.gro
+└── ... (other output files)
+
+# Global batch results and logs
 batch_results/
-├── protein1_20250101_120000/
-│   ├── protein1.pdb
-│   ├── protein1.gro
-│   ├── topol.top
-│   └── ... (other output files)
-├── protein2_20250101_120001/
-│   ├── protein2.pdb
-│   └── ... (other output files)
 └── batch_results_20250101_120000.json
 
 batch_logs/
@@ -133,14 +145,16 @@ EOF
 yagwip -b batch_script.txt -p pdb_list.txt
 ```
 
-### Example 2: Process All PDBs in a Directory
+### Example 2: Process All PDBs in a Directory with Ligand Builder
 
 ```bash
-# Process all .pdb files in /path/to/proteins/
-yagwip -b batch_script.txt -d /path/to/proteins/
+# Process all .pdb files in /path/to/proteins/ with ligand builder
+yagwip -b batch_script.txt -d /path/to/proteins/ --ligand_builder
 
-# Process only specific pattern
-yagwip -b batch_script.txt -d /path/to/proteins/ --pattern "*_apo.pdb"
+# The batch processor will automatically:
+# 1. Use the correct PDB filename for each job
+# 2. Add --ligand_builder flag to loadpdb commands
+# 3. Create working directories in the same location as source PDBs
 ```
 
 ### Example 3: Resume Failed Batch Run
@@ -152,26 +166,46 @@ yagwip -b batch_script.txt -p pdb_list.txt -r
 
 ## Advanced Usage
 
-### Custom Working Directories
+### Working Directory Strategy
 
-The batch processor automatically creates unique working directories for each job:
+The batch processor creates working directories in the same location as the source PDB files:
 
-- Format: `batch_results/{basename}_{timestamp}/`
-- Each job runs in isolation
-- No interference between jobs
-- Easy to identify and manage results
+- **Format**: `{source_pdb_directory}/{basename}_yagwip_{timestamp}/`
+- **Benefits**: 
+  - Results are organized near the source files
+  - Easy to find and manage results
+  - No interference between jobs
+  - Clear separation of different batch runs
 
-### Logging and Monitoring
+### Logging Improvements
 
-Each job gets its own log file:
+Each job gets its own log file without redundant console output:
 
 ```bash
 # View job logs
 ls batch_logs/
 cat batch_logs/protein1.log
 
-# Monitor progress
+# Monitor progress (no redundant console output)
 tail -f batch_logs/protein1.log
+```
+
+### Ligand Builder Integration
+
+When using `--ligand_builder`, the batch processor automatically:
+
+1. Adds the `--ligand_builder` flag to `loadpdb` commands
+2. Uses the correct PDB filename for each job
+3. Handles ligand processing for each PDB independently
+
+```bash
+# Example with ligand builder
+yagwip -b batch_script.txt -p pdb_list.txt --ligand_builder
+
+# The batch processor will execute:
+# loadpdb protein1.pdb --ligand_builder
+# loadpdb protein2.pdb --ligand_builder
+# etc.
 ```
 
 ### Error Handling
@@ -231,8 +265,9 @@ genions
 ### 4. Monitor Resources
 
 ```bash
-# Monitor disk space
-df -h batch_results/
+# Monitor disk space in source directories
+df -h /home/user/proteins/
+df -h /home/user/ligands/
 
 # Monitor memory usage
 ps aux | grep yagwip
@@ -243,6 +278,13 @@ ps aux | grep yagwip
 ```bash
 # Always use resume for large batches
 yagwip -b batch_script.txt -p pdb_list.txt -r
+```
+
+### 6. Use Ligand Builder When Needed
+
+```bash
+# For PDBs with ligands that need parameterization
+yagwip -b batch_script.txt -p pdb_list.txt --ligand_builder
 ```
 
 ## Troubleshooting
@@ -277,9 +319,17 @@ yagwip -b batch_script.txt -p pdb_list.txt -r
    ```
    [ERROR] No space left on device
    ```
-   - Monitor disk usage
+   - Monitor disk usage in source directories
    - Clean up old results
    - Use smaller batch sizes
+
+5. **Ligand Builder Issues**
+   ```
+   [ERROR] Ligand builder failed
+   ```
+   - Check ORCA installation
+   - Verify ligand PDB structure
+   - Check individual job logs
 
 ### Debug Mode
 
@@ -299,7 +349,7 @@ grep -l "ERROR" batch_logs/*.log
 grep "duration" batch_results/batch_results_*.json
 
 # Monitor progress
-watch "ls batch_results/ | wc -l"
+watch "ls batch_logs/ | wc -l"
 ```
 
 ## Performance Tips
@@ -327,7 +377,7 @@ iotop
 df -h
 
 # Clean up old results
-rm -rf batch_results/old_*
+find . -name "*_yagwip_*" -type d -mtime +7 -exec rm -rf {} \;
 ```
 
 ### 3. Efficient Scripts
@@ -355,7 +405,7 @@ em
 #SBATCH --ntasks=1
 #SBATCH --time=24:00:00
 
-yagwip -b batch_script.txt -p pdb_list.txt --debug
+yagwip -b batch_script.txt -p pdb_list.txt --ligand_builder --debug
 ```
 
 ### Python Integration
@@ -363,8 +413,12 @@ yagwip -b batch_script.txt -p pdb_list.txt --debug
 ```python
 from yagwip.batch_processor import BatchProcessor
 
-# Initialize batch processor
-processor = BatchProcessor(gmx_path="gmx", debug=True)
+# Initialize batch processor with ligand builder
+processor = BatchProcessor(
+    gmx_path="gmx", 
+    debug=True, 
+    ligand_builder=True
+)
 
 # Load PDBs
 processor.load_pdb_list("pdb_list.txt")
@@ -377,8 +431,30 @@ print(f"Completed: {results['completed_jobs']}")
 print(f"Failed: {results['failed_jobs']}")
 ```
 
+## Key Improvements in This Version
+
+### 1. PDB Filename Handling
+- The batch processor now automatically uses the correct PDB filename for each job
+- No need to specify PDB filenames in the command script
+- Works seamlessly with different PDB names
+
+### 2. Ligand Builder Support
+- Added `--ligand_builder` flag for batch processing
+- Automatically adds the flag to `loadpdb` commands
+- Handles ligand processing for each PDB independently
+
+### 3. Improved Logging
+- Removed redundant console output
+- Individual log files for each job
+- Cleaner output during batch processing
+
+### 4. Directory Structure
+- Working directories created in the same location as source PDBs
+- Results organized near the source files
+- Clear separation between different batch runs
+
 ## Conclusion
 
 The YAGWIP batch processing feature provides a powerful and flexible way to process multiple PDB files efficiently. With proper planning and monitoring, you can process large datasets reliably while maintaining full control over your workflow.
 
-For questions or issues, please refer to the main YAGWIP documentation or create an issue in the repository.
+For questions or issues, please refer to the main YAGWIP documentation or create an issue in the repository. 
